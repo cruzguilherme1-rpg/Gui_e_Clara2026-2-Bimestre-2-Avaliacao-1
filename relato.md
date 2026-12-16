@@ -3,6 +3,7 @@
 - **Disciplina:** Sistemas Operacionais — TADS / DIATINF
 - **Professor:** L. A. Minora
 - **Atividade:** Avaliação formativa sobre uso de IA generativa e expressões regulares
+- **Integrantes:** Guilherme da Silva Cruz e Maria Clara Batista Viana Silva
 
 ---
 
@@ -31,7 +32,8 @@
 - **Diagnóstico:** sem contexto, formato, exemplos ou restrições, o modelo devolveu uma expressão genérica que casa a linha inteira, sem utilidade para extrair códigos `CH-XXXX`.
 
 ### Tentativa 2 — Prompt estruturado com critérios e `re.VERBOSE`
-- **Prompt:** solicitado assistente em Python com explicação das decisões técnicas, formato `CH-` + 4 algarismos ASCII, exemplos positivos e negativos, proibição de correspondências parciais alfanuméricas adjacentes, versão com `re.VERBOSE`, análise de falsos positivos/casos de borda/limitações e sem afirmar 100% de garantia sem testes.
+- **Prompt estruturado:**
+  > `"Você é um assistente de programação que explica suas decisões. Em Python, proponha uma expressão regular para localizar códigos no formato `CH-` seguido de exatamente quatro algarismos ASCII. Não aceite correspondências parciais quando houver letras ou algarismos imediatamente antes ou depois do código. Considere estes exemplos: positivos `CH-2048`, `(CH-0007)`; negativos `XCH-2048`, `CH-20480`, `CH-20A8`. Explique cada parte da regex, apresente uma versão legível com `re.VERBOSE` e sugira pelo menos três casos de borda. Não afirme que a solução está correta sem testá-la."`
 - **Saída obtida (regex e teste):**
 
 ```python
@@ -68,13 +70,12 @@ print(resultado)
 
 ## 3. Testes executados, contraexemplo e Etapa C (diagnóstico e refinamento)
 
-Na **Etapa C**, foi testado um cenário em que o prompt de depuração pediu que todas as ocorrências ligadas a `CH-` no texto de teste (`CH-2048`, `CH-0007`, `CH-1001`, `CH-1002`, `XCH-2048`, `CH-20480`, `CH-20A8`, `CH-99`) aparecessem na saída final.
+Ao ampliar os testes com casos de borda sugeridos na atividade, identificamos uma falha real na regex da Tentativa 2 quando letras acentuadas aparecem coladas ao código.
 
-- **Comportamento da regex anterior (`(?<![A-Za-z0-9])CH-[0-9]{4}(?![A-Za-z0-9])`):** rejeitou corretamente `XCH-2048`, `CH-20480`, `CH-20A8` e `CH-99`, retornando apenas os 4 códigos válidos.
-- **Causa provável analisada:** os *lookarounds* `(?<![A-Za-z0-9])` e `(?![A-Za-z0-9])` impedem correspondências coladas a caracteres alfanuméricos, e `[0-9]{4}` exige exatamente quatro dígitos consecutivos.
-- **Alterações testadas e diagnóstico:**
-  1. **Remoção dos lookarounds (`CH-[0-9]{4}`):** passou a casar `CH-2048` dentro de `XCH-2048` e o prefixo de `CH-20480` (correspondência parcial indesejada), ainda rejeitando `CH-20A8` e `CH-99`.
-  2. **Uso de `CH-\S+`:** retornou `['CH-2048', 'CH-0007).', 'CH-1001', 'CH-1002.', 'CH-2048', 'CH-20480', 'CH-20A8', 'CH-99']`. Embora tenha exibido as strings pedidas naquele teste, **viola o requisito original** ao incluir pontuação (`CH-0007).`, `CH-1002.`), aceitar códigos inválidos (`CH-20480`, `CH-20A8`, `CH-99`) e extrair parte de `XCH-2048`.
+- **Contraexemplo descoberto:** para a entrada `"Código ÁCH-2048 invalidado"`, a regex `(?<![A-Za-z0-9_])CH-[0-9]{4}(?![A-Za-z0-9_])` extraiu `['CH-2048']` indevidamente, quando o esperado era `[]`.
+- **Prompt de refinamento:**
+  > `"A regex anterior foi (?<![A-Za-z0-9_])CH-[0-9]{4}(?![A-Za-z0-9_]). Para a entrada 'Código ÁCH-2048 invalidado', obtive ['CH-2048'], mas esperava []. O requisito proíbe qualquer letra (inclusive acentuadas Unicode), algarismo ou sublinhado adjacente ao código. Explique a causa provável, proponha a menor alteração necessária e atualize a lista de testes."`
+- **Diagnóstico e alteração feita:** o intervalo `[A-Za-z]` contempla apenas letras ASCII sem acento, ignorando caracteres Unicode como `Á` ou `ç`. No Python 3, o metacaractere `\w` já engloba todas as letras Unicode, dígitos e sublinhado (`_`). Substituindo os *lookarounds* por `(?<!\w)` e `(?!\w)`, o padrão passa a bloquear letras acentuadas mantendo `[0-9]{4}` restrito aos algarismos ASCII.
 
 ### Bateria de testes atualizada (preservando os requisitos originais)
 
@@ -83,10 +84,10 @@ import re
 
 PADRAO_FINAL = re.compile(
     r"""
-    (?<![A-Za-z0-9_])  # Sem letra/dígito/_ imediatamente antes
-    CH-                 # Prefixo fixo
-    [0-9]{4}            # Exatamente 4 dígitos ASCII
-    (?![A-Za-z0-9_])   # Sem letra/dígito/_ imediatamente depois
+    (?<!\w)    # Sem letra (ASCII ou acentuada), dígito ou _ imediatamente antes
+    CH-        # Prefixo fixo em maiúsculo
+    [0-9]{4}   # Exatamente 4 dígitos ASCII
+    (?!\w)     # Sem letra (ASCII ou acentuada), dígito ou _ imediatamente depois
 """,
     re.VERBOSE,
 )
@@ -99,6 +100,8 @@ casos_teste = {
     "CH-1234 no início e no fim CH-5678": ["CH-1234", "CH-5678"],
     "Repetido: CH-2048 e CH-2048": ["CH-2048", "CH-2048"],
     "XCH-2048": [],
+    "Código ÁCH-2048 invalidado": [],
+    "CH-2048ç": [],
     "CH-20480": [],
     "CH-20A8": [],
     "CH-99": [],
@@ -115,9 +118,9 @@ print("Todos os testes passaram.")
 
 ## 4. Etapa D — Revisão de legibilidade, riscos e alternativas
 
-- **Limites do identificador:** especificados com `(?<![A-Za-z0-9_])` e `(?![A-Za-z0-9_])`, garantindo que o token não esteja colado a caracteres alfanuméricos ou sublinhados.
-- **Rejeição de exemplos negativos:** validada nos casos `XCH-2048`, `CH-20480`, `CH-20A8` e `CH-99` pela regex com *lookarounds*.
-- **Alternativa com métodos de `str`:** uma abordagem com `split()`, `strip()` e `startswith("CH-")` é simples para tokens isolados por espaços, mas exige lógica extra para validar exatamente 4 dígitos ASCII e evitar falsos positivos quando há pontuação ou caracteres colados.
+- **Limites do identificador:** especificados com `(?<!\w)` e `(?!\w)`, garantindo que o token não esteja colado a caracteres alfanuméricos (ASCII ou Unicode) nem a sublinhados (`_`).
+- **Rejeição de exemplos negativos:** validada nos casos `XCH-2048`, `Código ÁCH-2048 invalidado`, `CH-2048ç`, `CH-20480`, `CH-20A8` e `CH-99` pela bateria automatizada com `assert`.
+- **Alternativa com métodos de `str`:** uma abordagem usando `split()`, `strip()` e verificações de tamanho/dígitos funciona bem para palavras separadas por espaços, mas exige tratamento manual de pontuação e ainda falha caso um código apareça embutido entre símbolos não previstos ou sem espaços (ex.: `"status:CH-2048/ok"`), cenário em que a regex é mais direta e segura.
 
 ```python
 texto = """
@@ -133,21 +136,26 @@ CH-99
 resultado_str = []
 for palavra in texto.split():
     limpa = palavra.strip("().,;:")
-    if limpa.startswith("CH-"):
+    if len(limpa)==7 and limpa.startswith("CH-") and limpa[3:].isascii() and limpa[3:].isdigit():
         resultado_str.append(limpa)
 
 print(resultado_str)
+#Saída obtida: ['CH-2048', 'CH-0007', 'CH-1001', 'CH-1002']
 ```
 
-- **Legibilidade e manutenção:** com `re.VERBOSE` e comentários, a expressão é compreensível para quem conhece regex, mas ainda pode exigir apoio para iniciantes; testes automatizados ajudam a documentar o comportamento esperado.
-- **Desempenho e backtracking:** o padrão é linear e sem quantificadores aninhados propensos a *backtracking* catastrófico em entradas curtas/moderadas, mas em aplicações reais convém limitar o tamanho das entradas e evitar processar textos arbitrários sem controle.
+- **Legibilidade e manutenção:** com `re.VERBOSE` e comentários por linha, a expressão fica clara e fácil de manter; os testes automatizados funcionam como documentação executável do comportamento esperado.
+- **Desempenho e backtracking:** o padrão executa em tempo linear e não oferece risco de *backtracking* catastrófico (ReDoS), pois possui tamanho fixo (`CH-` = 3 caracteres e `[0-9]{4}` = 4 caracteres) e não utiliza quantificadores abertos ou aninhados (como `*` ou `+`). Ainda assim, em produção recomenda-se limitar o tamanho máximo dos textos analisados.
 
 ---
 
 ## 5. Versão final, limitações e declaração de uso de IA
 
-- **Versão final adotada:** `PADRAO_FINAL` com `re.VERBOSE` (descrita na Seção 3), por manter precisão nos casos positivos e rejeitar os casos negativos definidos.
+- **Versão final adotada e explicação:** `PADRAO_FINAL` com `re.VERBOSE` (descrita na Seção 3), estruturada em quatro partes:
+  1. `(?<!\w)`: *lookbehind* negativo que verifica sem consumir caracteres se não há letra, número ou sublinhado imediatamente antes.
+  2. `CH-`: exige a correspondência literal exata do prefixo em letras maiúsculas seguido de hífen.
+  3. `[0-9]{4}`: exige exatamente quatro algarismos no intervalo ASCII de `0` a `9` (evitando dígitos de outros alfabetos Unicode aceitos por `\d`).
+  4. `(?!\w)`: *lookahead* negativo que garante que não exista letra, número ou sublinhado imediatamente após o quarto dígito.
 - **Limitações remanescentes:**
-  1. Não bloqueia caracteres acentuados/Unicode adjacentes (como `Á` ou `ç`) se o conjunto de exclusão se limitar a `[A-Za-z0-9_]`.
-  2. Valida apenas o padrão sintático `CH-` + 4 dígitos, não verificando se o chamado existe de fato em um banco ou sistema externo.
-- **Declaração sobre o uso de IA:** uma ferramenta de IA generativa foi utilizada durante a atividade para gerar hipóteses iniciais de expressões regulares, apoiar diagnósticos de depuração e estruturar exemplos, sendo os resultados testados e revisados manualmente conforme as orientações da disciplina. Nenhum dado pessoal real, senha ou registro sensível foi enviado.
+  1. Valida apenas o formato sintático (`CH-` + 4 dígitos), não verificando semanticamente se o identificador existe ou está ativo em um banco de dados.
+  2. Como `\w` inclui o caractere de sublinhado (`_`), códigos como `ID_CH-2048` são rejeitados; caso o sistema passasse a usar `_` como separador válido, seria necessário ajustar a classe para `[^\W_]`.
+- **Declaração sobre o uso de IA:** uma ferramenta de IA generativa foi utilizada durante a atividade para gerar hipóteses iniciais de expressões regulares, apoiar diagnósticos de depuração e estruturar exemplos, sendo todos os resultados testados e revisados manualmente pela dupla conforme as orientações da disciplina. Nenhum dado pessoal real, senha ou registro sensível foi enviado.
